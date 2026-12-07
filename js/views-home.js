@@ -277,6 +277,82 @@
   // 11. MOMENTOS (TIEMPO DESDE Y CUENTAS ATRÁS)
   // =========================================================================
 
+  function openMomentSheet(store, existing) {
+    const isEdit = Boolean(existing);
+    const m = existing || {
+      title: "",
+      icon: "⏳",
+      kind: "countdown",
+      targetDate: UI.todayISO(0),
+      color: Schema.MEMBER_COLORS[5],
+      note: ""
+    };
+    const normDate = UI.normalizeDateISO(m.targetDate) || UI.todayISO(0);
+
+    UI.openSheet({
+      title: isEdit ? "Editar momento" : "Nuevo momento",
+      subtitle: "Se sincroniza automáticamente con el calendario familiar",
+      content: `
+        <form id="momentForm">
+          <div class="form-row-2">
+            <div class="field"><label>Nombre</label><input class="input" name="title" required placeholder="Ej. Escapada, Cambio filtro..." value="${UI.esc(m.title)}"></div>
+            <div class="field"><label>Icono</label><input class="input" name="icon" value="${UI.esc(m.icon || "⏳")}" maxlength="4"></div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label>Tipo</label>
+              <select class="select" name="kind">
+                <option value="since" ${m.kind === "since" ? "selected" : ""}>Tiempo desde (mantenimiento)</option>
+                <option value="countdown" ${m.kind === "countdown" ? "selected" : ""}>Cuenta atrás (evento)</option>
+              </select>
+            </div>
+            <div class="field"><label>Fecha</label><input class="input" type="date" name="targetDate" value="${UI.esc(normDate)}"></div>
+          </div>
+          <div class="field">
+            <label>Color en el calendario</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${Schema.MEMBER_COLORS.map((c) => `<label style="cursor:pointer;display:inline-flex;align-items:center;gap:4px">
+                <input type="radio" name="color" value="${c}" ${(m.color || Schema.MEMBER_COLORS[5]) === c ? "checked" : ""}>
+                <span style="width:22px;height:22px;border-radius:50%;background:${c};display:inline-block"></span>
+              </label>`).join("")}
+            </div>
+          </div>
+          <div class="field"><label>Nota (opcional)</label><input class="input" name="note" value="${UI.esc(m.note || "")}" placeholder="Detalles..."></div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button type="submit" class="btn btn-primary" style="flex:1">${isEdit ? "Guardar cambios" : "Guardar momento"}</button>
+            ${isEdit ? `<button type="button" class="btn btn-danger" id="delMomentBtn">${UI.icon("trash", 17)}</button>` : ""}
+          </div>
+        </form>
+      `,
+      onMount(body) {
+        body.querySelector("#momentForm").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          store.upsert("moments", {
+            id: m.id,
+            title: String(fd.get("title") || "").trim(),
+            icon: String(fd.get("icon") || "⏳").trim(),
+            kind: String(fd.get("kind") || "countdown"),
+            targetDate: String(fd.get("targetDate") || UI.todayISO(0)),
+            recurrence: m.recurrence || "none",
+            color: String(fd.get("color") || m.color || Schema.MEMBER_COLORS[5]),
+            note: String(fd.get("note") || "").trim()
+          });
+          UI.closeSheet();
+          UI.showToast(isEdit ? "Momento actualizado en el calendario" : "Momento guardado y añadido al calendario", "success");
+        });
+        const del = body.querySelector("#delMomentBtn");
+        if (del) {
+          del.addEventListener("click", () => {
+            store.softDelete("moments", m.id);
+            UI.closeSheet();
+            UI.showToast("Momento eliminado", "info");
+          });
+        }
+      }
+    });
+  }
+
   function renderMomentsView(container, store) {
     const today = UI.todayISO(0);
     const moments = store.getActive("moments");
@@ -285,7 +361,7 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">Momentos y mantenimiento</h1>
-          <p class="page-sub">Controla cuándo hiciste algo o cuánto falta para una fecha</p>
+          <p class="page-sub">Se sincronizan automáticamente con tu calendario familiar</p>
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="addMomentBtn">${UI.icon("plus", 16)} Momento</button>
       </div>
@@ -293,7 +369,8 @@
       ${moments.length === 0
         ? '<div class="card empty-box"><span class="emoji">⏳</span>Añade revisiones periódicas (filtro caldera, vacunas) o cuentas atrás.</div>'
         : `<div class="grid-2">${moments.map((m) => {
-            const diff = UI.daysBetween(m.targetDate, today);
+            const diffRaw = UI.daysBetween(m.targetDate, today);
+            const diff = diffRaw !== null ? diffRaw : 0;
             const isSince = m.kind !== "countdown";
             const bigNum = isSince ? Math.max(0, diff) : Math.max(0, -diff);
             const label = isSince ? (bigNum === 1 ? "día desde" : "días desde") : (diff > 0 ? "ya pasó" : (bigNum === 1 ? "día restante" : "días restantes"));
@@ -302,60 +379,28 @@
                 <h3 class="card-title">${UI.esc(m.icon || "⏳")} ${UI.esc(m.title)}</h3>
                 <span class="badge">${isSince ? "Tiempo desde" : "Cuenta atrás"}</span>
               </div>
-              <div style="display:flex;align-items:baseline;gap:10px;margin:8px 0 12px">
+              <div style="display:flex;align-items:baseline;gap:10px;margin:8px 0 12px;flex-wrap:wrap">
                 <span class="mono" style="font-size:32px;font-weight:700;color:${UI.esc(m.color || "var(--lamp)")}">${bigNum}</span>
-                <span style="color:var(--ink-2);font-size:13px">${label} · ${UI.esc(m.targetDate)}</span>
+                <span style="color:var(--ink-2);font-size:13px">${label} · ${UI.esc(UI.formatDateEs(m.targetDate))}</span>
               </div>
-              <div style="display:flex;gap:8px">
+              ${m.note ? `<div style="font-size:12.5px;color:var(--ink-2);margin-bottom:10px">${UI.esc(m.note)}</div>` : ""}
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
                 ${isSince ? `<button type="button" class="btn btn-secondary btn-sm" data-log-moment="${UI.esc(m.id)}">✓ Registrar hoy</button>` : ""}
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-moment="${UI.esc(m.id)}">${UI.icon("edit", 14)} Editar</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-del-moment="${UI.esc(m.id)}">${UI.icon("trash", 15)}</button>
               </div>
             </div>`;
           }).join("")}</div>`}
     `;
 
-    container.querySelector("#addMomentBtn").addEventListener("click", () => {
-      UI.openSheet({
-        title: "Nuevo momento",
-        content: `
-          <form id="momentForm">
-            <div class="form-row-2">
-              <div class="field"><label>Nombre</label><input class="input" name="title" required placeholder="Ej. Cambio filtro agua"></div>
-              <div class="field"><label>Icono</label><input class="input" name="icon" value="🔧" maxlength="4"></div>
-            </div>
-            <div class="form-row-2">
-              <div class="field">
-                <label>Tipo</label>
-                <select class="select" name="kind">
-                  <option value="since">Tiempo desde (mantenimiento)</option>
-                  <option value="countdown">Cuenta atrás (evento)</option>
-                </select>
-              </div>
-              <div class="field"><label>Fecha</label><input class="input" type="date" name="targetDate" value="${UI.todayISO(0)}"></div>
-            </div>
-            <button type="submit" class="btn btn-primary" style="width:100%">Guardar momento</button>
-          </form>
-        `,
-        onMount(body) {
-          body.querySelector("#momentForm").addEventListener("submit", (e) => {
-            e.preventDefault();
-            const fd = new FormData(e.target);
-            store.upsert("moments", {
-              title: String(fd.get("title") || "").trim(),
-              icon: String(fd.get("icon") || "⏳").trim(),
-              kind: String(fd.get("kind") || "since"),
-              targetDate: String(fd.get("targetDate") || UI.todayISO(0)),
-              recurrence: "none",
-              color: Schema.MEMBER_COLORS[1],
-              note: ""
-            });
-            UI.closeSheet();
-            UI.showToast("Momento guardado", "success");
-          });
-        }
+    container.querySelector("#addMomentBtn").addEventListener("click", () => openMomentSheet(store, null));
+
+    container.querySelectorAll("[data-edit-moment]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const mom = store.getById("moments", b.getAttribute("data-edit-moment"));
+        if (mom) openMomentSheet(store, mom);
       });
     });
-
     container.querySelectorAll("[data-log-moment]").forEach((b) => {
       b.addEventListener("click", () => {
         store.upsert("moments", { id: b.getAttribute("data-log-moment"), targetDate: UI.todayISO(0) });
@@ -797,6 +842,7 @@
     renderNotesView,
     renderMembersView,
     renderSettingsView,
-    openNoteSheet
+    openNoteSheet,
+    openMomentSheet
   };
 })();

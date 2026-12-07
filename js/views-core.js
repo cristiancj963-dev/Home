@@ -20,7 +20,18 @@
     const tasks = store.getActive("tasks").filter((t) => t.status !== "done");
     const shoppingItems = store.getActive("shoppingItems").filter((i) => !i.checked);
     const pantrySoon = store.getActive("pantryItems").filter((p) => p.expiryDate && UI.daysBetween(today, p.expiryDate) <= 3);
-    const eventsToday = store.getActive("calendarEvents").filter((e) => e.date === today);
+    const calEventsToday = store.getActive("calendarEvents").filter((e) => UI.normalizeDateISO(e.date) === today);
+    const momentsToday = store.getActive("moments")
+      .filter((m) => UI.normalizeDateISO(m.targetDate) === today)
+      .map((m) => ({
+        id: m.id,
+        _isMoment: true,
+        kind: m.kind,
+        title: `${m.icon || "⏳"} ${m.title}`,
+        allDay: true,
+        color: m.color || (m.kind === "countdown" ? "#a45aea" : "#3fb4e2")
+      }));
+    const eventsToday = [...calEventsToday, ...momentsToday];
     const pinnedNotes = store.getActive("notes").filter((n) => n.pinned);
 
     const activeMember = members.find((m) => m.id === settings.activeMemberId) || null;
@@ -124,8 +135,8 @@
                 ${eventsToday.map((ev) => `<div class="item-row">
                   <span class="cal-dot" style="width:10px;height:10px;background:${UI.esc(ev.color || "#a45aea")}"></span>
                   <div class="item-body">
-                    <div class="item-title">${UI.esc(ev.title)}</div>
-                    <div class="item-meta">${ev.allDay ? "Todo el día" : `${UI.esc(ev.startTime || "")}${ev.endTime ? " - " + UI.esc(ev.endTime) : ""}`}</div>
+                    <div class="item-title">${UI.esc(ev.title)} ${ev._isMoment ? `<span class="badge badge-soon">${ev.kind === "countdown" ? "Cuenta atrás" : "Momento"}</span>` : ""}</div>
+                    <div class="item-meta">${ev._isMoment ? "Sincronizado desde Momentos" : (ev.allDay ? "Todo el día" : `${UI.esc(ev.startTime || "")}${ev.endTime ? " - " + UI.esc(ev.endTime) : ""}`)}</div>
                   </div>
                 </div>`).join("")}
                 ${tasks.slice(0, 4).map((t) => {

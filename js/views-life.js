@@ -552,7 +552,26 @@
     const first = new Date(y, m, 1);
     const startOffset = (first.getDay() + 6) % 7; // Lunes = 0
     const gridStart = new Date(y, m, 1 - startOffset);
-    const events = store.getActive("calendarEvents");
+
+    const rawEvents = store.getActive("calendarEvents").map((e) => ({
+      ...e,
+      date: UI.normalizeDateISO(e.date),
+      _isMoment: false
+    })).filter((e) => Boolean(e.date));
+
+    const momentItems = store.getActive("moments").map((mom) => ({
+      id: mom.id,
+      _isMoment: true,
+      _moment: mom,
+      title: `${mom.icon || "⏳"} ${mom.title}`,
+      date: UI.normalizeDateISO(mom.targetDate),
+      allDay: true,
+      color: mom.color || (mom.kind === "countdown" ? "#a45aea" : "#3fb4e2"),
+      kind: mom.kind,
+      description: mom.note || ""
+    })).filter((x) => Boolean(x.date));
+
+    const allItems = [...rawEvents, ...momentItems];
     const today = UI.todayISO(0);
 
     const cells = [];
@@ -560,7 +579,7 @@
       const d = new Date(gridStart);
       d.setDate(d.getDate() + i);
       const iso = UI.toLocalISO(d);
-      const dayEvents = events.filter((e) => e.date === iso);
+      const dayEvents = allItems.filter((e) => e.date === iso);
       cells.push({
         iso,
         num: d.getDate(),
@@ -571,7 +590,7 @@
       });
     }
 
-    const dayAgenda = events.filter((e) => e.date === selectedDayISO);
+    const dayAgenda = allItems.filter((e) => e.date === selectedDayISO);
 
     container.innerHTML = `
       <div class="page-head">
@@ -608,15 +627,25 @@
         </div>
         ${dayAgenda.length === 0
           ? '<div class="empty-box" style="padding:14px">Sin eventos este día.</div>'
-          : `<div class="row-list">${dayAgenda.map((ev) => `
-              <div class="item-row" data-edit-ev="${UI.esc(ev.id)}" style="cursor:pointer">
+          : `<div class="row-list">${dayAgenda.map((ev) => {
+              if (ev._isMoment) {
+                const badgeTxt = ev.kind === "countdown" ? "⏳ Cuenta atrás" : "🔧 Momento";
+                return `<div class="item-row" data-edit-moment="${UI.esc(ev.id)}" style="cursor:pointer">
+                  <span class="cal-dot" style="width:10px;height:10px;background:${UI.esc(ev.color)}"></span>
+                  <div class="item-body">
+                    <div class="item-title">${UI.esc(ev.title)} <span class="badge badge-soon">${badgeTxt}</span></div>
+                    <div class="item-meta">Sincronizado desde Momentos${ev.description ? " · " + UI.esc(ev.description) : ""}</div>
+                  </div>
+                </div>`;
+              }
+              return `<div class="item-row" data-edit-ev="${UI.esc(ev.id)}" style="cursor:pointer">
                 <span class="cal-dot" style="width:10px;height:10px;background:${UI.esc(ev.color || "#a45aea")}"></span>
                 <div class="item-body">
                   <div class="item-title">${UI.esc(ev.title)}</div>
                   <div class="item-meta">${ev.allDay ? "Todo el día" : `${UI.esc(ev.startTime || "")} - ${UI.esc(ev.endTime || "")}`}${ev.description ? " · " + UI.esc(ev.description) : ""}</div>
                 </div>
-              </div>
-            `).join("")}</div>`}
+              </div>`;
+            }).join("")}</div>`}
       </div>
     `;
 
@@ -635,6 +664,14 @@
       b.addEventListener("click", () => {
         const ev = store.getById("calendarEvents", b.getAttribute("data-edit-ev"));
         if (ev) openEventSheet(store, ev);
+      });
+    });
+    container.querySelectorAll("[data-edit-moment]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const mom = store.getById("moments", b.getAttribute("data-edit-moment"));
+        if (mom && window.HomeViewsHome && window.HomeViewsHome.openMomentSheet) {
+          window.HomeViewsHome.openMomentSheet(store, mom);
+        }
       });
     });
   }
