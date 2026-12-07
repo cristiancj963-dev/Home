@@ -1,0 +1,25 @@
+{
+  "name": "Home — Organizador del hogar",
+  "short_name": "Home",
+  "description": "Rutinas, tareas, listas de compra, despensa, menú, calendario, gastos y servicios del hogar con sincronización segura en Google Sheets.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8f9fa",
+  "theme_color": "#f59e0b",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
