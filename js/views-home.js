@@ -8,30 +8,74 @@
   // 9. SERVICIOS Y LECTURAS (LUZ, AGUA, GAS)
   // =========================================================================
 
+  function formatCompactVal(n) {
+    const num = Number(n || 0);
+    if (!isFinite(num)) return "0";
+    return Number(num.toFixed(2)).toString();
+  }
+
+  function isCumulativeReadings(sortedEntries) {
+    if (!sortedEntries || sortedEntries.length < 2) return false;
+    const first = Number(sortedEntries[0].reading || 0);
+    const last = Number(sortedEntries[sortedEntries.length - 1].reading || 0);
+    if (first < 100 || last <= first * 1.02) return false;
+    for (let i = 1; i < sortedEntries.length; i++) {
+      if (Number(sortedEntries[i].reading || 0) < Number(sortedEntries[i - 1].reading || 0)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function renderUtilityChartSvg(entries, color) {
     if (!entries || entries.length < 2) {
       return '<div style="font-size:12px;color:var(--ink-2);padding:8px 0">Añade al menos 2 lecturas para ver la tendencia.</div>';
     }
-    const sorted = [...entries].sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    const deltas = [];
-    for (let i = 1; i < sorted.length; i++) {
-      deltas.push({
-        label: sorted[i].date.slice(5),
-        val: Math.max(0, Number(sorted[i].reading) - Number(sorted[i - 1].reading))
-      });
+    const sorted = [...entries].sort((a, b) =>
+      UI.normalizeDateISO(a.date).localeCompare(UI.normalizeDateISO(b.date))
+    );
+
+    const cumulative = isCumulativeReadings(sorted);
+    const points = [];
+    if (cumulative) {
+      for (let i = 1; i < sorted.length; i++) {
+        points.push({
+          date: sorted[i].date,
+          val: Math.max(0, Number(sorted[i].reading) - Number(sorted[i - 1].reading))
+        });
+      }
+    } else {
+      for (let i = 0; i < sorted.length; i++) {
+        points.push({
+          date: sorted[i].date,
+          val: Math.max(0, Number(sorted[i].reading || 0))
+        });
+      }
     }
-    const maxV = Math.max(1, ...deltas.map((d) => d.val));
-    const w = 300;
-    const h = 92;
-    const bw = Math.max(18, Math.floor((w - 20) / deltas.length) - 8);
-    const bars = deltas.map((d, idx) => {
-      const bh = Math.max(6, Math.round((d.val / maxV) * 58));
-      const x = 10 + idx * (bw + 8);
-      const y = 66 - bh;
-      return `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="6" fill="${color}" opacity="0.85"></rect>
-        <text x="${x + bw / 2}" y="84" text-anchor="middle" font-size="9.5" fill="currentColor" opacity="0.7">${UI.esc(d.label)}</text>`;
+
+    const maxV = Math.max(1, ...points.map((d) => d.val));
+    const colW = 54;
+    const barW = 28;
+    const w = Math.max(280, points.length * colW + 16);
+    const h = 110;
+    const baselineY = 82;
+
+    const bars = points.map((d, idx) => {
+      const bh = d.val > 0 ? Math.max(6, Math.round((d.val / maxV) * 56)) : 3;
+      const x = 12 + idx * colW + (colW - barW) / 2;
+      const y = baselineY - bh;
+      const valTxt = formatCompactVal(d.val);
+      const dateTxt = UI.formatChartDateEs(d.date);
+      return `<text x="${x + barW / 2}" y="${Math.max(12, y - 5)}" text-anchor="middle" font-size="10" font-weight="600" fill="currentColor" opacity="0.82">${UI.esc(valTxt)}</text>
+        <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="6" fill="${color}" opacity="0.88"></rect>
+        <text x="${x + barW / 2}" y="100" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.7">${UI.esc(dateTxt)}</text>`;
     }).join("");
-    return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:96px;display:block">${bars}</svg>`;
+
+    const modeHint = cumulative ? "Consumo entre lecturas" : "Valores registrados";
+    return `<div style="font-size:11px;color:var(--ink-3);margin-bottom:4px">${modeHint}</div>
+      <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px">
+        <svg viewBox="0 0 ${w} ${h}" style="width:${w}px;min-width:100%;height:110px;display:block">${bars}</svg>
+      </div>`;
   }
 
   function renderUtilitiesView(container, store) {
@@ -48,23 +92,29 @@
 
       <div class="grid-2">
         ${Schema.UTILITY_TYPES.map((ut) => {
-          const list = entries.filter((e) => e.utilityType === ut.id).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+          const list = entries
+            .filter((e) => e.utilityType === ut.id)
+            .sort((a, b) => UI.normalizeDateISO(b.date).localeCompare(UI.normalizeDateISO(a.date)));
           const latest = list[0];
           const prev = list[1];
-          const diff = latest && prev ? (Number(latest.reading) - Number(prev.reading)).toFixed(1) : null;
+          const deltaNum = latest && prev ? (Number(latest.reading) - Number(prev.reading)) : null;
+          const deltaStr = deltaNum !== null
+            ? `${deltaNum > 0 ? "+" : ""}${formatCompactVal(deltaNum)} ${ut.unit} último tramo`
+            : "";
+          const deltaCls = deltaNum !== null && deltaNum <= 0 ? "badge-done" : "badge-info";
           return `<div class="card">
             <div class="card-title-row">
               <h3 class="card-title">${ut.emoji} ${ut.label}</h3>
               <span class="badge">${ut.unit}</span>
             </div>
-            <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:8px">
-              <span class="mono" style="font-size:24px;font-weight:700">${latest ? latest.reading : "—"}</span>
-              ${diff !== null ? `<span class="badge badge-info">+${diff} ${ut.unit} último tramo</span>` : ""}
+            <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:8px;flex-wrap:wrap">
+              <span class="mono" style="font-size:24px;font-weight:700">${latest ? formatCompactVal(latest.reading) : "—"}</span>
+              ${deltaNum !== null ? `<span class="badge ${deltaCls}">${UI.esc(deltaStr)}</span>` : ""}
             </div>
             ${renderUtilityChartSvg(list, ut.color)}
-            ${list.length ? `<div class="row-list" style="margin-top:8px">${list.slice(0, 3).map((r) => `
+            ${list.length ? `<div class="row-list" style="margin-top:8px">${list.slice(0, 5).map((r) => `
               <div class="item-row" style="padding:7px 10px">
-                <div class="item-body"><strong>${r.reading} ${ut.unit}</strong> <span style="font-size:12px;color:var(--ink-2)">· ${UI.formatDateEs(r.date)}</span></div>
+                <div class="item-body"><strong>${formatCompactVal(r.reading)} ${ut.unit}</strong> <span style="font-size:12px;color:var(--ink-2)">· ${UI.esc(UI.formatDateEs(r.date))}</span></div>
                 <button type="button" class="icon-btn" data-del-util="${UI.esc(r.id)}">${UI.icon("trash", 14)}</button>
               </div>`).join("")}</div>` : ""}
           </div>`;

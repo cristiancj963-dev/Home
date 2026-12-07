@@ -141,6 +141,50 @@ const NUMBER_FIELDS = {
   reading: true
 };
 
+const DATE_ONLY_FIELDS = {
+  date: true,
+  nextDueDate: true,
+  lastDoneDate: true,
+  doneDate: true,
+  dueDate: true,
+  expiryDate: true,
+  targetDate: true
+};
+
+function normalizeDateOnly(val, tz) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date) {
+    if (isNaN(val.getTime())) return "";
+    if (typeof Utilities !== "undefined" && Utilities.formatDate) {
+      return Utilities.formatDate(val, tz || Session.getScriptTimeZone() || "UTC", "yyyy-MM-dd");
+    }
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, "0");
+    const d = String(val.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+  }
+  const str = String(val).trim();
+  if (!str) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const dmy = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    return dmy[3] + "-" + dmy[2].padStart(2, "0") + "-" + dmy[1].padStart(2, "0");
+  }
+  const cleaned = str.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const parsed = new Date(cleaned);
+  if (!isNaN(parsed.getTime())) {
+    if (typeof Utilities !== "undefined" && Utilities.formatDate) {
+      return Utilities.formatDate(parsed, tz || Session.getScriptTimeZone() || "UTC", "yyyy-MM-dd");
+    }
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, "0");
+    const d = String(parsed.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+  }
+  const ymdPrefix = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  return ymdPrefix ? ymdPrefix[1] : str;
+}
+
 function jsonResponse(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
@@ -532,6 +576,7 @@ function readSheetObjects(sheet, spec) {
   const jsonSet = {};
   (spec.jsonFields || []).forEach(function (f) { jsonSet[f] = true; });
 
+  const tz = typeof Session !== "undefined" ? Session.getScriptTimeZone() : "UTC";
   const rows = [];
   for (let i = 1; i < values.length; i++) {
     const row = values[i];
@@ -545,8 +590,15 @@ function readSheetObjects(sheet, spec) {
       let val = row[c];
       const dispVal = disp[c];
 
-      if (val instanceof Date) {
-        // Si la celda se muestra como YYYY-MM-DD, conservar esa fecha local; si no, ISO
+      if (DATE_ONLY_FIELDS[key]) {
+        if (val instanceof Date) {
+          val = /^\d{4}-\d{2}-\d{2}$/.test(String(dispVal).trim())
+            ? String(dispVal).trim()
+            : normalizeDateOnly(val, tz);
+        } else {
+          val = normalizeDateOnly(val || dispVal, tz);
+        }
+      } else if (val instanceof Date) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(String(dispVal).trim())) {
           val = String(dispVal).trim();
         } else {
@@ -583,11 +635,18 @@ function writeSheetObjects(sheet, headers, objects) {
 
   if (!objects || objects.length === 0) return;
 
+  const tz = typeof Session !== "undefined" ? Session.getScriptTimeZone() : "UTC";
   const rows = objects.map(function (obj) {
     return headers.map(function (key) {
       const val = obj[key];
       if (val === undefined || val === null) return "";
-      if (Array.isArray(val) || (typeof val === "object" && !(val instanceof Date))) {
+      if (DATE_ONLY_FIELDS[key]) {
+        return normalizeDateOnly(val, tz);
+      }
+      if (val instanceof Date) {
+        return isNaN(val.getTime()) ? "" : val.toISOString();
+      }
+      if (Array.isArray(val) || typeof val === "object") {
         return JSON.stringify(val);
       }
       if (typeof val === "boolean") return val;
@@ -667,6 +726,7 @@ if (typeof module !== "undefined" && module.exports) {
     processSafeSyncMerge,
     mergeCollectionRows,
     mergeSettingsObjects,
-    countActiveInData
+    countActiveInData,
+    normalizeDateOnly
   };
 }

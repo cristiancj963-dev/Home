@@ -45,12 +45,6 @@
     return window.HomeSchema.localDateISO(offsetDays || 0);
   }
 
-  function parseLocalDate(isoStr) {
-    if (!isoStr || !/^\d{4}-\d{2}-\d{2}/.test(isoStr)) return null;
-    const parts = isoStr.slice(0, 10).split("-");
-    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-  }
-
   function toLocalISO(d) {
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -58,10 +52,46 @@
     return `${y}-${m}-${day}`;
   }
 
+  function normalizeDateISO(raw) {
+    if (raw === null || raw === undefined) return "";
+    if (raw instanceof Date) {
+      return isNaN(raw.getTime()) ? "" : toLocalISO(raw);
+    }
+    const str = String(raw).trim();
+    if (!str) return "";
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      return str;
+    }
+
+    const dmyMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmyMatch) {
+      const dd = dmyMatch[1].padStart(2, "0");
+      const mm = dmyMatch[2].padStart(2, "0");
+      return `${dmyMatch[3]}-${mm}-${dd}`;
+    }
+
+    const cleaned = str.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const parsed = new Date(cleaned);
+    if (!isNaN(parsed.getTime())) {
+      return toLocalISO(parsed);
+    }
+
+    const ymdPrefix = str.match(/^(\d{4}-\d{2}-\d{2})/);
+    return ymdPrefix ? ymdPrefix[1] : "";
+  }
+
+  function parseLocalDate(raw) {
+    const iso = normalizeDateISO(raw);
+    if (!iso) return null;
+    const parts = iso.split("-");
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  }
+
   function daysBetween(fromISO, toISO) {
     const a = parseLocalDate(fromISO);
     const b = parseLocalDate(toISO);
-    if (!a || !b) return 0;
+    if (!a || !b) return null;
     return Math.round((b.getTime() - a.getTime()) / 86400000);
   }
 
@@ -69,16 +99,30 @@
   const MONTHS_FULL_ES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
   const WEEKDAYS_SHORT_ES = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 
-  function formatDateEs(isoStr) {
-    if (!isoStr) return "Sin fecha";
+  function formatDateEs(raw) {
+    if (!raw) return "Sin fecha";
+    const iso = normalizeDateISO(raw);
+    if (!iso) return String(raw);
     const today = todayISO(0);
-    const diff = daysBetween(today, isoStr);
-    if (diff === 0) return "Hoy";
-    if (diff === 1) return "Mañana";
-    if (diff === -1) return "Ayer";
-    const d = parseLocalDate(isoStr);
-    if (!d) return isoStr;
-    return `${WEEKDAYS_SHORT_ES[d.getDay()]} ${d.getDate()} ${MONTHS_ES[d.getMonth()]}`;
+    const diff = daysBetween(today, iso);
+    if (diff !== null) {
+      if (diff === 0) return "Hoy";
+      if (diff === 1) return "Mañana";
+      if (diff === -1) return "Ayer";
+    }
+    const d = parseLocalDate(iso);
+    if (!d) return iso;
+    const curYear = new Date().getFullYear();
+    const yearSuffix = d.getFullYear() !== curYear ? ` ${d.getFullYear()}` : "";
+    return `${WEEKDAYS_SHORT_ES[d.getDay()]} ${d.getDate()} ${MONTHS_ES[d.getMonth()]}${yearSuffix}`;
+  }
+
+  function formatChartDateEs(raw) {
+    const d = parseLocalDate(raw);
+    if (!d) return String(raw || "").slice(0, 6);
+    const curYear = new Date().getFullYear();
+    const yr = d.getFullYear() !== curYear ? ` ${String(d.getFullYear()).slice(2)}` : "";
+    return `${d.getDate()} ${MONTHS_ES[d.getMonth()]}${yr}`;
   }
 
   function formatRelativeTimeEs(isoTs) {
@@ -244,6 +288,7 @@
     icon,
     esc,
     todayISO,
+    normalizeDateISO,
     parseLocalDate,
     toLocalISO,
     daysBetween,
@@ -251,6 +296,7 @@
     MONTHS_FULL_ES,
     WEEKDAYS_SHORT_ES,
     formatDateEs,
+    formatChartDateEs,
     formatRelativeTimeEs,
     formatMoney,
     getGreetingEs,

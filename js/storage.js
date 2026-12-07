@@ -19,25 +19,68 @@
     return isNaN(ms) ? 0 : ms;
   }
 
+  const DATE_ONLY_FIELDS = ["date", "nextDueDate", "lastDoneDate", "doneDate", "dueDate", "expiryDate", "targetDate"];
+
+  function normalizeDateISO(raw) {
+    if (raw === null || raw === undefined) return "";
+    if (raw instanceof Date) {
+      if (isNaN(raw.getTime())) return "";
+      const y = raw.getFullYear();
+      const m = String(raw.getMonth() + 1).padStart(2, "0");
+      const d = String(raw.getDate()).padStart(2, "0");
+      return y + "-" + m + "-" + d;
+    }
+    const str = String(raw).trim();
+    if (!str) return "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const dmy = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmy) {
+      return dmy[3] + "-" + dmy[2].padStart(2, "0") + "-" + dmy[1].padStart(2, "0");
+    }
+    const cleaned = str.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const parsed = new Date(cleaned);
+    if (!isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, "0");
+      const d = String(parsed.getDate()).padStart(2, "0");
+      return y + "-" + m + "-" + d;
+    }
+    const ymdPrefix = str.match(/^(\d{4}-\d{2}-\d{2})/);
+    return ymdPrefix ? ymdPrefix[1] : str;
+  }
+
+  function sanitizeRowDates(row) {
+    if (!row || typeof row !== "object") return row;
+    const copy = clone(row);
+    for (let i = 0; i < DATE_ONLY_FIELDS.length; i++) {
+      const f = DATE_ONLY_FIELDS[i];
+      if (copy[f]) {
+        copy[f] = normalizeDateISO(copy[f]);
+      }
+    }
+    return copy;
+  }
+
   function mergeCollections(localArr, remoteArr) {
     const map = new Map();
     (remoteArr || []).forEach(function (r) {
-      if (r && r.id) map.set(String(r.id), clone(r));
+      if (r && r.id) map.set(String(r.id), sanitizeRowDates(r));
     });
     (localArr || []).forEach(function (l) {
       if (!l || !l.id) return;
-      const id = String(l.id);
+      const cleanLocal = sanitizeRowDates(l);
+      const id = String(cleanLocal.id);
       const existing = map.get(id);
       if (!existing) {
-        map.set(id, clone(l));
+        map.set(id, cleanLocal);
         return;
       }
-      const lTs = parseTs(l.updatedAt || l.createdAt);
+      const lTs = parseTs(cleanLocal.updatedAt || cleanLocal.createdAt);
       const rTs = parseTs(existing.updatedAt || existing.createdAt);
       if (lTs > rTs) {
-        map.set(id, Object.assign({}, existing, clone(l)));
-      } else if (lTs === rTs && isDeletedRow(existing) && !isDeletedRow(l)) {
-        map.set(id, Object.assign({}, existing, clone(l)));
+        map.set(id, Object.assign({}, existing, cleanLocal));
+      } else if (lTs === rTs && isDeletedRow(existing) && !isDeletedRow(cleanLocal)) {
+        map.set(id, Object.assign({}, existing, cleanLocal));
       }
     });
     return Array.from(map.values());
@@ -150,7 +193,7 @@
     getRaw(col) {
       try {
         const arr = JSON.parse(this.ls.getItem(PREFIX + "col_" + col) || "[]");
-        return Array.isArray(arr) ? arr : [];
+        return Array.isArray(arr) ? arr.map(sanitizeRowDates) : [];
       } catch (e) {
         return [];
       }
@@ -176,20 +219,20 @@
       let saved;
 
       if (idx !== -1) {
-        saved = Object.assign({}, rows[idx], item, {
+        saved = sanitizeRowDates(Object.assign({}, rows[idx], item, {
           id: id,
           updatedAt: ts,
           deleted: item.deleted !== undefined ? Boolean(item.deleted) : false
-        });
+        }));
         rows[idx] = saved;
       } else {
-        saved = Object.assign({}, item, {
+        saved = sanitizeRowDates(Object.assign({}, item, {
           id: id,
           createdAt: item.createdAt || ts,
           updatedAt: ts,
           deleted: false,
           deletedAt: ""
-        });
+        }));
         rows.push(saved);
       }
 
@@ -557,7 +600,8 @@
   const exported = {
     HomeStore,
     mergeCollections,
-    isDeletedRow
+    isDeletedRow,
+    normalizeDateISO
   };
 
   if (typeof window !== "undefined") {
