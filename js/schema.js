@@ -124,6 +124,7 @@
     googleScriptUrl: "",
     householdPin: "",
     deviceName: "",
+    autoSync: true,
     modules: {
       chores: true,
       tasks: true,

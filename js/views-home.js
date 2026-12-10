@@ -636,6 +636,14 @@
           <div>Última descarga: <strong>${UI.formatRelativeTimeEs(syncMeta.lastDownloadAt)}</strong> · Última subida: <strong>${UI.formatRelativeTimeEs(syncMeta.lastUploadAt)}</strong></div>
         </div>
 
+        <div class="switch-row" style="margin-bottom:12px;padding:4px 0 10px;border-bottom:1px solid var(--hair)">
+          <div>
+            <strong>⚡ Sincronización automática</strong>
+            <div style="font-size:12px;color:var(--ink-2)">Descarga al abrir la app y sube tus cambios a los ~2 segundos</div>
+          </div>
+          <button type="button" class="toggle ${settings.autoSync !== false ? "is-on" : ""}" id="autoSyncToggle"></button>
+        </div>
+
         <form id="syncConfigForm">
           <div class="field">
             <label>URL de la Aplicación Web (Google Apps Script, termina en /exec)</label>
@@ -737,16 +745,31 @@
       }
     });
 
+    const autoToggle = container.querySelector("#autoSyncToggle");
+    if (autoToggle) {
+      autoToggle.addEventListener("click", () => {
+        const nextVal = !(store.getSettings().autoSync !== false);
+        store.saveSettings({ autoSync: nextVal }, { silent: true });
+        store.emit("settings");
+        UI.showToast(nextVal ? "Sincronización automática activada" : "Sincronización manual activada", "info");
+        if (nextVal && app.runAutoSync) app.runAutoSync("toggle");
+      });
+    }
+
     container.querySelector("#syncConfigForm").addEventListener("submit", (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const savedUrl = String(fd.get("googleScriptUrl") || "").trim();
       store.saveSettings({
-        googleScriptUrl: String(fd.get("googleScriptUrl") || "").trim(),
+        googleScriptUrl: savedUrl,
         householdPin: String(fd.get("householdPin") || "").trim(),
         deviceName: String(fd.get("deviceName") || "").trim()
       }, { silent: true });
       store.emit("settings");
       UI.showToast("Conexión guardada en este dispositivo", "success");
+      if (savedUrl && store.getSettings().autoSync !== false && app.runAutoSync) {
+        app.runAutoSync("config_saved");
+      }
     });
 
     container.querySelector("#copyScriptBtn").addEventListener("click", async () => {

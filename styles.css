@@ -324,6 +324,15 @@ html[data-theme="dark"] .side-link.is-active {
 .sync-pill--ok .sync-dot { background: var(--done); }
 .sync-pill--pending .sync-dot { background: var(--soon); }
 .sync-pill--locked .sync-dot { background: var(--late); }
+.sync-pill--syncing .sync-dot {
+  background: var(--info);
+  animation: pulseSyncDot 1s infinite;
+}
+
+@keyframes pulseSyncDot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.45; }
+}
 
 .topbar-actions {
   display: flex;

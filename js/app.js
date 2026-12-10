@@ -44,9 +44,17 @@
       return;
     }
 
+    if (store.syncing) {
+      pill.className = "sync-pill sync-pill--syncing";
+      textEl.textContent = "Sincronizando...";
+      uploadBtn.classList.remove("is-locked", "has-pending");
+      if (ulIcon) ulIcon.innerHTML = UI.icon("upload", 16);
+      return;
+    }
+
     if (!syncMeta.hasSyncedFromCloud && activeCount === 0) {
       pill.className = "sync-pill sync-pill--locked";
-      textEl.textContent = "Pulsa Descargar primero";
+      textEl.textContent = settings.autoSync !== false ? "Auto · Conectando..." : "Pulsa Descargar primero";
       uploadBtn.classList.add("is-locked");
       uploadBtn.classList.remove("has-pending");
       if (ulIcon) ulIcon.innerHTML = UI.icon("lock", 15);
@@ -56,13 +64,18 @@
     uploadBtn.classList.remove("is-locked");
     if (ulIcon) ulIcon.innerHTML = UI.icon("upload", 16);
 
+    const autoTag = settings.autoSync !== false ? "Auto · " : "";
     if (Number(syncMeta.localChangesCount || 0) > 0) {
       pill.className = "sync-pill sync-pill--pending";
-      textEl.textContent = `${syncMeta.localChangesCount} cambios sin subir`;
+      textEl.textContent = settings.autoSync !== false
+        ? `Subiendo ${syncMeta.localChangesCount}...`
+        : `${syncMeta.localChangesCount} cambios sin subir`;
       uploadBtn.classList.add("has-pending");
     } else {
       pill.className = "sync-pill sync-pill--ok";
-      textEl.textContent = syncMeta.hasSyncedFromCloud ? `Rev. ${syncMeta.lastKnownRemoteRevision} sincronizada` : "Listo";
+      textEl.textContent = syncMeta.hasSyncedFromCloud
+        ? `${autoTag}Rev. ${syncMeta.lastKnownRemoteRevision}`
+        : `${autoTag}Listo`;
       uploadBtn.classList.remove("has-pending");
     }
   }
@@ -391,7 +404,31 @@
     }
   }
 
-  const appApi = { navigate, handleDownload, handleUpload, applyTheme };
+  let autoSyncTimer = null;
+  let lastResumeCheckMs = 0;
+
+  async function runAutoSync(trigger) {
+    const settings = store.getSettings();
+    if (!settings.googleScriptUrl || settings.autoSync === false) return;
+    const res = await store.autoSync({ trigger: trigger });
+    if (res && !res.success && !res.skipped) {
+      if (res.blocked === "EMPTY_UPLOAD_BLOCKED" || res.blocked === "MASS_DELETE_BLOCKED" || res.code === "UNAUTHORIZED") {
+        UI.showToast(res.message || "Auto-sync pausada por seguridad", "warn");
+      }
+    }
+  }
+
+  function scheduleAutoSync(delayMs) {
+    const settings = store.getSettings();
+    if (!settings.googleScriptUrl || settings.autoSync === false) return;
+    if (autoSyncTimer) clearTimeout(autoSyncTimer);
+    autoSyncTimer = setTimeout(() => {
+      autoSyncTimer = null;
+      runAutoSync("debounced");
+    }, delayMs || 2500);
+  }
+
+  const appApi = { navigate, handleDownload, handleUpload, runAutoSync, applyTheme };
 
   function init() {
     applyTheme();
@@ -416,7 +453,24 @@
       applyTheme(next);
     });
 
-    store.subscribe(() => renderCurrentView());
+    store.subscribe((reason) => {
+      if (reason === "sync:start" || reason === "sync:end" || reason === "sync:upload") {
+        updateHeaderStatus();
+        return;
+      }
+      if (reason === "sync:queued") {
+        scheduleAutoSync(1200);
+        return;
+      }
+      if (reason === "sync:download") {
+        renderCurrentView();
+        return;
+      }
+      renderCurrentView();
+      if (reason && (reason.startsWith("collection:") || reason === "settings" || reason === "starter" || reason === "import")) {
+        scheduleAutoSync(2500);
+      }
+    });
 
     if (location.hash && !location.hash.startsWith("#connect=")) {
       currentRoute = location.hash.slice(1) || "home";
@@ -434,7 +488,28 @@
     });
 
     renderCurrentView();
+    const isConnect = location.hash.startsWith("#connect=");
     handleConnectHash();
+
+    if (!isConnect) {
+      setTimeout(() => runAutoSync("startup"), 400);
+    }
+
+    const triggerResumeSync = () => {
+      const now = Date.now();
+      if (now - lastResumeCheckMs < 10000) return;
+      lastResumeCheckMs = now;
+      runAutoSync("resume");
+    };
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") triggerResumeSync();
+    });
+    window.addEventListener("focus", triggerResumeSync);
+    window.addEventListener("online", () => runAutoSync("online"));
+    setInterval(() => {
+      if (document.visibilityState === "visible") runAutoSync("poll");
+    }, 45000);
 
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(() => {});

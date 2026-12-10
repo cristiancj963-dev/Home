@@ -92,6 +92,8 @@
       this.fetchFn = fetchAdapter || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
       this.listeners = [];
       this.syncing = false;
+      this.queuedAutoSync = false;
+      this.lastAutoError = "";
       this.init();
     }
 
@@ -405,13 +407,15 @@
       }
     }
 
-    async downloadFromSheets() {
+    async downloadFromSheets(options) {
+      const opts = options || {};
       const settings = this.getSettings();
       const url = String(settings.googleScriptUrl || "").trim();
       if (!url || !url.startsWith("http")) {
         return { success: false, code: "NO_URL", message: "Configura primero la URL de Google Apps Script en Ajustes." };
       }
 
+      const changesBefore = Number(this.getSyncMeta().localChangesCount || 0);
       this.syncing = true;
       this.emit("sync:start");
       try {
@@ -449,11 +453,16 @@
         }
 
         const rev = Number(result.revision || 0);
+        const currentChanges = Number(this.getSyncMeta().localChangesCount || 0);
+        const nextPending = (opts.preservePending && changesBefore > 0)
+          ? Math.max(changesBefore, currentChanges)
+          : Math.max(0, currentChanges - changesBefore);
+
         this.saveSyncMeta({
           hasSyncedFromCloud: true,
           lastKnownRemoteRevision: rev,
           lastDownloadAt: Schema.nowISO(),
-          localChangesCount: 0
+          localChangesCount: nextPending
         });
 
         this.emit("sync:download");
@@ -523,6 +532,7 @@
         }
       }
 
+      const changesBefore = Number(this.getSyncMeta().localChangesCount || 0);
       this.syncing = true;
       this.emit("sync:start");
       try {
@@ -574,11 +584,14 @@
         }
 
         const newRev = Number(result.revision || 1);
+        const currentChanges = Number(this.getSyncMeta().localChangesCount || 0);
+        const remainingChanges = Math.max(0, currentChanges - changesBefore);
+
         this.saveSyncMeta({
           hasSyncedFromCloud: true,
           lastKnownRemoteRevision: newRev,
           lastUploadAt: Schema.nowISO(),
-          localChangesCount: 0
+          localChangesCount: remainingChanges
         });
 
         this.emit("sync:upload");
@@ -593,6 +606,96 @@
       } finally {
         this.syncing = false;
         this.emit("sync:end");
+      }
+    }
+
+    /**
+     * Sincronización automática segura (sin borrar datos nunca):
+     * - Si el dispositivo nunca ha descargado: descarga y fusiona primero.
+     * - Si hay cambios locales: sube fusionando (y si REMOTE_AHEAD, descarga+fusiona+sube).
+     * - Si no hay cambios locales: consulta STATUS ligero y solo descarga si la nube avanzó.
+     */
+    async autoSync() {
+      const settings = this.getSettings();
+      const url = String(settings.googleScriptUrl || "").trim();
+      if (!url || !url.startsWith("http")) {
+        return { success: false, skipped: "NO_URL" };
+      }
+      if (settings.autoSync === false) {
+        return { success: false, skipped: "DISABLED" };
+      }
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return { success: false, skipped: "OFFLINE" };
+      }
+      if (this.syncing) {
+        this.queuedAutoSync = true;
+        return { success: false, skipped: "BUSY" };
+      }
+
+      this.lastAutoError = "";
+      let result = { success: true, upToDate: true };
+      let safetyBlocked = false;
+
+      try {
+        const meta = this.getSyncMeta();
+        const pending = Number(meta.localChangesCount || 0);
+
+        if (!meta.hasSyncedFromCloud) {
+          // Caso A: dispositivo nuevo -> siempre descargar primero
+          const dl = await this.downloadFromSheets({ preservePending: pending > 0 });
+          if (!dl.success) {
+            this.lastAutoError = dl.message || "Error al descargar";
+            if (dl.code === "UNAUTHORIZED") safetyBlocked = true;
+            return dl;
+          }
+          const postMeta = this.getSyncMeta();
+          if (Number(postMeta.localChangesCount || 0) > 0 && this.countActiveRecords() > 0) {
+            result = await this.uploadToSheets({ confirmedMerge: true });
+          } else {
+            result = dl;
+          }
+        } else if (pending > 0) {
+          // Caso B: cambios locales pendientes -> subir fusionando
+          let up = await this.uploadToSheets({ confirmedMerge: false });
+          if (!up.success && up.blocked === "REMOTE_AHEAD") {
+            const dl = await this.downloadFromSheets({ preservePending: true });
+            if (!dl.success) {
+              this.lastAutoError = dl.message || "Error al descargar";
+              return dl;
+            }
+            up = await this.uploadToSheets({ confirmedMerge: true });
+          }
+          result = up;
+        } else {
+          // Caso C: sin cambios locales -> consulta STATUS ligera
+          const status = await this.checkRemoteStatus();
+          if (!status || !status.success) {
+            this.lastAutoError = (status && status.message) || "Error de red";
+            if (status && status.code === "UNAUTHORIZED") safetyBlocked = true;
+            return status || { success: false, message: "Sin respuesta" };
+          }
+          if (Number(status.revision || 0) > Number(meta.lastKnownRemoteRevision || 0)) {
+            result = await this.downloadFromSheets();
+          } else {
+            result = { success: true, upToDate: true, revision: Number(meta.lastKnownRemoteRevision || 0) };
+          }
+        }
+
+        if (result && !result.success) {
+          this.lastAutoError = result.message || "";
+          if (result.blocked === "EMPTY_UPLOAD_BLOCKED" || result.blocked === "MASS_DELETE_BLOCKED" || result.code === "UNAUTHORIZED") {
+            safetyBlocked = true;
+          }
+        }
+        return result;
+      } finally {
+        const afterMeta = this.getSyncMeta();
+        if (!safetyBlocked && (this.queuedAutoSync || Number(afterMeta.localChangesCount || 0) > 0)) {
+          this.queuedAutoSync = false;
+          this.emit("sync:queued");
+        } else {
+          this.queuedAutoSync = false;
+        }
       }
     }
   }
